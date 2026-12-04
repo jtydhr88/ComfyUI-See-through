@@ -53,7 +53,7 @@ def pad_rgb_torch(argb_tensor, return_format='rgb', input_format='argb'):
     return fg
 
 
-def cluster_inpaint_part(depth, mask, img, inpaint='lama',**kwargs):
+def cluster_inpaint_part(depth, mask, img, inpaint='lama', inpaint_fn=None, **kwargs):
     from sklearn.cluster import DBSCAN, HDBSCAN, MeanShift, KMeans
     import random
 
@@ -82,9 +82,11 @@ def cluster_inpaint_part(depth, mask, img, inpaint='lama',**kwargs):
     extracted_parts = []
 
     if inpaint == 'lama':
-        from annotators.lama_inpainter import apply_inpaint
-        from utils.io_utils import save_tmp_img
-        inpaint_method = apply_inpaint
+        # A caller that imports See-through by bare names only while loading (the ComfyUI
+        # nodes) passes LaMa's apply_inpaint in, since `annotators` no longer resolves later.
+        if inpaint_fn is None:
+            from annotators.lama_inpainter import apply_inpaint as inpaint_fn
+        inpaint_method = inpaint_fn
     else:
         inpaint_method = lambda img, mask, *args, **kwargs: cv2.inpaint(img, mask, 3, cv2.INPAINT_NS)
 

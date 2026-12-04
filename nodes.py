@@ -52,8 +52,12 @@ if SEETHROUGH_ROOT_DIR not in sys.path:
     sys.path.insert(1, SEETHROUGH_ROOT_DIR)
     print(f"[SeeThrough] Added to sys.path: {SEETHROUGH_ROOT_DIR}", flush=True)
 
+# See-through's code imports itself by the bare names `utils`, `modules` and `annotators`,
+# which ComfyUI (its own `utils`) and other packs (ComfyUI-DeepExtract's `modules`) use too.
+# Set aside whatever holds those names, import See-through, then give them back.
+_ST_BARE_NAMES = ("utils", "modules", "annotators")
 _st_conflict_backup = {}
-for _prefix in ("utils", "modules"):
+for _prefix in _ST_BARE_NAMES:
     for _key in list(sys.modules.keys()):
         if _key == _prefix or _key.startswith(_prefix + "."):
             _st_conflict_backup[_key] = sys.modules.pop(_key)
@@ -71,12 +75,27 @@ from modules.layerdiffuse.vae import TransparentVAE
 from modules.marigold import MarigoldDepthPipeline
 from utils.cv import center_square_pad_resize, img_alpha_blending, smart_resize
 from utils.torchcv import cluster_inpaint_part
+from annotators.lama_inpainter import apply_inpaint as _st_lama_inpaint
 
 print("[SeeThrough] All see-through imports OK", flush=True)
 
-for _key, _mod in _st_conflict_backup.items():
-    if _key not in sys.modules:
-        sys.modules[_key] = _mod
+
+def _st_owned(_mod):
+    _paths = [getattr(_mod, "__file__", None) or "", *(getattr(_mod, "__path__", None) or [])]
+    return any(str(_p).startswith(SEETHROUGH_ROOT_DIR + os.sep) for _p in _paths)
+
+
+# Everything See-through needs is bound above, so drop its entries for the bare names,
+# put back what was there before, and take its folders off sys.path: a pack loaded later
+# that imports `utils` or `modules` must get its own (or ComfyUI's), not See-through's.
+for _prefix in _ST_BARE_NAMES:
+    for _key in list(sys.modules.keys()):
+        if (_key == _prefix or _key.startswith(_prefix + ".")) and _st_owned(sys.modules[_key]):
+            del sys.modules[_key]
+sys.modules.update(_st_conflict_backup)
+for _p in (SEETHROUGH_COMMON_DIR, SEETHROUGH_ROOT_DIR):
+    while _p in sys.path:
+        sys.path.remove(_p)
 del _st_conflict_backup
 
 DEFAULT_LAYERDIFF_REPO = "layerdifforg/seethroughv0.0.2_layerdiff3d"
@@ -845,7 +864,7 @@ class SeeThrough_PostProcess:
                 part_info = tag2pinfo.pop("hair")
                 try:
                     inpaint_mode = "lama" if use_lama else "cv2"
-                    parts = cluster_inpaint_part(inpaint=inpaint_mode, **part_info)
+                    parts = cluster_inpaint_part(inpaint=inpaint_mode, inpaint_fn=_st_lama_inpaint, **part_info)
                     parts.sort(key=lambda x: x["depth_median"])
                     tag2pinfo["hairf"] = parts[0]
                     tag2pinfo["hairb"] = parts[1]
